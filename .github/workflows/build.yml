@@ -1,66 +1,48 @@
-name: Update APK Downloads Badge
 
-# Recomputes total .apk-only download count across ALL releases and
-# publishes it as a shields.io "endpoint" badge JSON on the `badges` branch.
-#
-# Why this exists instead of the built-in shields.io GitHub downloads badge:
-#  - The stock badge sums EVERY release asset (apk, mingw, ninja, etc.) —
-#    this script filters to files ending in .apk only.
-#  - The stock badge is also known to stop paginating after ~100-500
-#    releases; this workflow pages through the full release list itself.
+name: Build APK
 
 on:
-  schedule:
-    - cron: "0 * * * *"      # refresh hourly
-  release:
-    types: [published]        # refresh immediately on every new release
-  workflow_dispatch: {}       # allow manual runs (e.g. first-time bootstrap)
-
-permissions:
-  contents: write
+  push:
+  workflow_dispatch:
 
 jobs:
-  badge:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Count total .apk downloads across all releases
-        id: count
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Install Android SDK
         run: |
-          total=$(gh api --paginate "repos/${{ github.repository }}/releases" \
-            --jq '[.[].assets[] | select(.name | test("\\.apk$"; "i")) | .download_count] | add // 0')
-          echo "APK downloads total: $total"
-          echo "total=$total" >> "$GITHUB_OUTPUT"
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          yes | sdkmanager --licenses
 
-      - name: Publish badge JSON to the badges branch
-        env:
-          TOTAL: ${{ steps.count.outputs.total }}
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Check APK
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          ls -lah app/build/outputs/apk/debug/
+          test -f app/build/outputs/apk/debug/app-debug.apk
 
-          # Always start a fresh orphan commit — this JSON has no history worth
-          # keeping, so we just force-push over whatever is currently on
-          # `badges`. This also sidesteps any race between overlapping runs
-          # (schedule + release firing close together): whichever run pushes
-          # last simply wins, with no fast-forward conflict possible.
-          git checkout --orphan badges-tmp
-          git rm -rf . >/dev/null 2>&1 || true
-
-          cat > apk-downloads.json << JSON
-          {
-            "schemaVersion": 1,
-            "label": "APK Downloads",
-            "message": "$TOTAL",
-            "color": "success",
-            "logo": "android"
-          }
-          JSON
-
-          git add apk-downloads.json
-          git commit -m "chore: update APK downloads badge ($TOTAL)"
-          git push --force origin badges-tmp:badges
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectDoomsday-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
