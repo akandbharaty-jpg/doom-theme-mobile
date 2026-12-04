@@ -10,8 +10,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack project
         run: |
-          unzip -o -q ProjectDoomsday*.zip -x ".github/*"
           ls -la
+          ZIP=$(find . -maxdepth 3 -iname "*doomsday*.zip" | head -n 1)
+          echo "Found: $ZIP"
+          test -n "$ZIP"
+          unzip -o -q "$ZIP" -x ".github/*"
           ls -la app
       - uses: actions/setup-java@v4
         with:
